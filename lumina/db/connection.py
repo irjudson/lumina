@@ -178,6 +178,11 @@ def init_db() -> None:
     upgrade_tags(engine)
     logger.info("Tags folksonomy migration applied")
 
+    # Variant duplicate layer + image fingerprints (idempotent)
+    from .migrations.variant_layer import upgrade as upgrade_variant_layer
+
+    upgrade_variant_layer(engine)
+
     # Migrate face/travel collections to tags, delete empty system collections
     from .migrations.collections_to_tags import upgrade as upgrade_collections_to_tags
 

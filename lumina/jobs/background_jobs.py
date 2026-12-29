@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Callable, Dict, Optional
 
 from ..db import get_db_context
@@ -20,7 +20,6 @@ MAX_WORKERS = int(os.getenv("LUMINA_MAX_WORKERS", "3"))
 JOB_TIMEOUT_SECONDS = int(os.getenv("LUMINA_JOB_TIMEOUT", str(24 * 3600)))  # 24 hours
 MAX_RETRIES = int(os.getenv("LUMINA_JOB_MAX_RETRIES", "3"))
 RETRY_DELAY_SECONDS = 5
-ORPHANED_JOB_TIMEOUT_MINUTES = 60  # Jobs stuck in PROGRESS for 60+ min are orphaned
 
 # Priority levels for job scheduling
 PRIORITY_USER_IMMEDIATE = 100  # User clicked button, blocking UI
@@ -34,12 +33,11 @@ PRIORITY_WAREHOUSE_LOW = 10  # Nice-to-have
 _executor: Optional[ThreadPoolExecutor] = None
 _active_jobs: Dict[str, Future[Any]] = {}
 _job_stop_flags: Dict[str, threading.Event] = {}  # Cooperative cancellation
-_initialized = False
 
 
 def get_executor() -> ThreadPoolExecutor:
     """Get or create the global thread pool executor."""
-    global _executor, _initialized
+    global _executor
     if _executor is None:
         _executor = ThreadPoolExecutor(
             max_workers=MAX_WORKERS,
@@ -47,41 +45,34 @@ def get_executor() -> ThreadPoolExecutor:
         )
         logger.info(f"Created job executor with {MAX_WORKERS} workers")
 
-        # On first initialization, recover orphaned jobs
-        if not _initialized:
-            _initialized = True
-            _recover_orphaned_jobs()
-
     return _executor
 
 
-def _recover_orphaned_jobs() -> None:
-    """Find and fail jobs that were left in PROGRESS state (orphaned by restart)."""
+ORPHAN_REASON = "orphaned: process gone at restart"
+
+
+def recover_orphaned_jobs() -> int:
+    """Fail every job an earlier process left in PROGRESS; return how many.
+
+    Called once at API startup, before this process starts any job, so no
+    PROGRESS row can belong to it: its thread died with the old process.
+    The job's progress is kept as it was, so the record shows how far it got.
+    """
     try:
         with get_db_context() as db:
-            # Find jobs stuck in PROGRESS that haven't been updated recently
-            cutoff_time = datetime.utcnow() - timedelta(
-                minutes=ORPHANED_JOB_TIMEOUT_MINUTES
-            )
-
-            orphaned = (
-                db.query(Job)
-                .filter(Job.status == "PROGRESS", Job.created_at < cutoff_time)
-                .all()
-            )
-
+            orphaned = db.query(Job).filter(Job.status == "PROGRESS").all()
             for job in orphaned:
                 logger.warning(f"Recovering orphaned job {job.id}")
                 job.status = "FAILURE"
-                job.error = "Job orphaned (container restart or crash)"
+                job.error = ORPHAN_REASON
                 job.completed_at = datetime.utcnow()
-
             if orphaned:
                 db.commit()
                 logger.info(f"Recovered {len(orphaned)} orphaned jobs")
-
+            return len(orphaned)
     except Exception as e:
         logger.error(f"Failed to recover orphaned jobs: {e}")
+        return 0
 
 
 def create_job(

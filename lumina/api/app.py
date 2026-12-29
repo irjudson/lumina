@@ -193,6 +193,11 @@ def create_app() -> FastAPI:
         init_db()
         logger.info("Database initialized")
 
+        # Jobs left running by the previous process are dead: mark them failed
+        from ..jobs import background_jobs
+
+        background_jobs.recover_orphaned_jobs()
+
         # Ensure default catalog exists
         ensure_default_catalog()
 

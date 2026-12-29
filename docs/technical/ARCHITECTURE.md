@@ -250,11 +250,11 @@ L4  Preview-scale        — full-res vs thumbnail/preview version
 L5  Near-duplicate       — perceptual match via dhash_16 Hamming distance
 ```
 
-Each detected pair becomes a `duplicate_candidate`. The review UI surfaces them for user decisions or auto-resolution.
+Each detected pair becomes a `duplicate_candidate`. The review UI surfaces them for the owner's decision.
 
-### Auto-Resolve Pipeline
+### Keeper Recommendation
 
-`auto_resolve_duplicates` applies deterministic quality rules to unreviewed candidates with hamming=0:
+`auto_resolve_duplicates` applies deterministic quality rules to unreviewed candidates with hamming=0 and recommends which copy to keep:
 
 ```
 1. Format tier:     RAW > TIFF > HEIC > JPEG > PNG  (format_variant layer only)
@@ -264,7 +264,7 @@ Each detected pair becomes a `duplicate_candidate`. The review UI surfaces them 
 5. Tiebreak:        Larger file
 ```
 
-For each resolved pair: writes a `duplicate_decision`, marks the pair reviewed, adds a `suppression_pair`, archives the loser.
+It only proposes: the keeper and the rule that chose it are stored as `detection_meta.recommendation`. No decision, suppression or archive is written; the owner decides each pair through `/decide`.
 
 ### Event Detection Pipeline
 

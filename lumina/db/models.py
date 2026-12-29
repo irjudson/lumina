@@ -25,7 +25,14 @@ from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 Base = declarative_base()
 
-VALID_LAYERS = {"exact", "reimport", "format_variant", "preview", "near_duplicate"}
+VALID_LAYERS = {
+    "exact",
+    "reimport",
+    "format_variant",
+    "preview",
+    "near_duplicate",
+    "variant",
+}
 VALID_DECISIONS = {"confirmed_duplicate", "not_duplicate", "deferred"}
 
 
@@ -646,7 +653,8 @@ class DuplicateCandidate(Base):
         ),
         CheckConstraint("image_id_a < image_id_b", name="ck_candidate_pair_ordered"),
         CheckConstraint(
-            "layer IN ('exact','reimport','format_variant','preview','near_duplicate')",
+            "layer IN ('exact','reimport','format_variant','preview',"
+            "'near_duplicate','variant')",
             name="ck_candidate_layer",
         ),
     )
@@ -836,3 +844,20 @@ class SuppressionPair(Base):
 
     def __repr__(self) -> str:
         return f"<SuppressionPair(id_a={self.id_a}, id_b={self.id_b}, decision={self.decision})>"
+
+
+class ImageFingerprint(Base):
+    """Visual fingerprint of one catalog image (lumina.dupcore.visual).
+
+    Kept while the image's checksum is unchanged, so the variant layer only
+    fingerprints new or changed images and resumes after a stop.
+    """
+
+    __tablename__ = "image_fingerprints"
+
+    image_id = Column(Text, primary_key=True)
+    catalog_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    checksum = Column(Text, nullable=True)
+    fingerprint = Column(JSONB, nullable=True)
+    error = Column(Text, nullable=True)
+    computed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
