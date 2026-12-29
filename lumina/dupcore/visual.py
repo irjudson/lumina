@@ -99,7 +99,7 @@ def _grey(rgb: np.ndarray) -> np.ndarray:
 
 
 def _resize(a: np.ndarray, w: int, h: int) -> np.ndarray:
-    im = Image.fromarray(a.astype(np.float32), mode="F")
+    im = Image.fromarray(a.astype(np.float32))  # float32 -> mode "F"
     return np.asarray(im.resize((max(w, 1), max(h, 1)), Image.Resampling.BILINEAR))
 
 
