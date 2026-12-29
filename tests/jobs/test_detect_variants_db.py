@@ -15,6 +15,8 @@ from lumina.db.migrations.variant_layer import upgrade as upgrade_variant_layer
 from lumina.dupcore import visual
 from tests.dupcore import synth
 
+pytestmark = pytest.mark.integration  # needs Postgres
+
 
 @pytest.fixture
 def catalog(db_session, engine):

@@ -10,6 +10,8 @@ import pytest
 from lumina.db.models import Job
 from lumina.jobs import background_jobs
 
+pytestmark = pytest.mark.integration  # needs Postgres
+
 
 @pytest.fixture
 def jobs(db_session):

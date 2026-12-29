@@ -13,6 +13,8 @@ from sqlalchemy import text
 from lumina.jobs.job_implementations import auto_resolve_duplicates_job
 from lumina.jobs.types import JobContext
 
+pytestmark = pytest.mark.integration  # needs Postgres
+
 
 @pytest.fixture
 def catalog(db_session):
