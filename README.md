@@ -114,7 +114,7 @@ Jobs are submitted through the web UI or API and run in a background thread pool
 | `extract_metadata_columns` | Populate typed DB columns from JSONB metadata |
 | `hash_images_v2` | Compute perceptual hashes (dHash, aHash, wHash, dhash_16) |
 | `detect_duplicates_v2` | Five-layer duplicate detection pipeline |
-| `auto_resolve_duplicates` | Quality-based automatic duplicate resolution |
+| `auto_resolve_duplicates` | Recommend a keeper per duplicate pair (decides nothing) |
 | `generate_thumbnails` | Generate image thumbnails |
 | `detect_bursts` | Detect rapid-fire burst sequences |
 | `detect_events` | Cluster GPS images into photographic events |

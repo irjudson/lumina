@@ -1631,29 +1631,30 @@ def undo_organize_job(ctx: JobContext) -> Dict[str, Any]:
 
 
 def auto_resolve_duplicates_job(ctx: Any) -> Dict[str, Any]:
-    """Auto-resolve duplicate candidates using deterministic quality rules.
+    """Recommend a keeper for each duplicate candidate; decide nothing.
 
     For each unreviewed candidate with hamming=0 (pixel-identical content):
-      1. Higher resolution wins
-      2. Larger file wins (better quality/less compression) if same dims
-      3. Better filename wins if files are otherwise equal
-      4. format_variant layer: higher format tier wins (RAW > TIFF > HEIC > JPEG)
+      1. format_variant layer: higher format tier wins (RAW > TIFF > HEIC > JPEG)
+      2. Higher resolution wins
+      3. Larger file wins (better quality/less compression) if same dims
+      4. Better filename wins if files are otherwise equal
 
-    Writes proper duplicate_decisions + suppression_pairs + archives the loser,
-    identical to a manual user decision.
+    Propose-only: the recommendation is stored on the candidate as
+    detection_meta.recommendation = {"keeper": <image id>, "reason": <rule>}.
+    No decision, suppression or archive is written and no catalog record
+    changes.  The owner decides each pair through the review API (/decide).
 
     Parameters:
         layers: list of layers to process (default: ["near_duplicate", "format_variant"])
-        dry_run: if True, count decisions without writing them (default: False)
-        batch_size: commit frequency (default: 500)
+        dry_run: if True, count recommendations without writing them (default: False)
+        batch_size: progress frequency (default: 500)
     """
+    import json
     import os
     import re
-    import uuid as uuid_mod
 
     from sqlalchemy import text as sa_text
 
-    from ..analysis.dedup.archive import archive_image
     from ..db.connection import get_db_context
 
     layers = ctx.get("layers", ["near_duplicate", "format_variant"])
@@ -1744,7 +1745,7 @@ def auto_resolve_duplicates_job(ctx: Any) -> Dict[str, Any]:
         ).fetchall()
 
     total = len(candidates)
-    resolved = 0
+    recommended = 0
     skipped = 0
     reasons: Dict[str, int] = {}
 
@@ -1753,71 +1754,28 @@ def auto_resolve_duplicates_job(ctx: Any) -> Dict[str, Any]:
             break
 
         try:
-            primary_id, reason = pick_primary(row)
+            keeper_id, reason = pick_primary(row)
             reasons[reason] = reasons.get(reason, 0) + 1
 
             if not dry_run:
-                decision_id = str(uuid_mod.uuid4())
                 with get_db_context() as db:
-                    # 1. Write decision
                     db.execute(
                         sa_text(
-                            """
-                        INSERT INTO duplicate_decisions
-                            (id, candidate_id, decision, primary_id, notes, decided_at)
-                        VALUES (CAST(:id AS uuid), CAST(:cid AS uuid),
-                                'confirmed_duplicate', :primary_id,
-                                :notes, NOW())
-                    """
+                            "UPDATE duplicate_candidates SET detection_meta ="
+                            " coalesce(detection_meta, '{}'::jsonb)"
+                            " || jsonb_build_object('recommendation', CAST(:rec AS jsonb))"
+                            " WHERE id = CAST(:id AS uuid) AND reviewed_at IS NULL"
                         ),
                         {
-                            "id": decision_id,
-                            "cid": str(row.id),
-                            "primary_id": primary_id,
-                            "notes": f"auto-resolved: {reason}",
+                            "id": str(row.id),
+                            "rec": json.dumps({"keeper": keeper_id, "reason": reason}),
                         },
-                    )
-
-                    # 2. Mark reviewed
-                    db.execute(
-                        sa_text(
-                            "UPDATE duplicate_candidates SET reviewed_at = NOW() WHERE id = CAST(:id AS uuid)"
-                        ),
-                        {"id": str(row.id)},
-                    )
-
-                    # 3. Suppress pair
-                    id_a = min(str(row.image_id_a), str(row.image_id_b))
-                    id_b = max(str(row.image_id_a), str(row.image_id_b))
-                    db.execute(
-                        sa_text(
-                            """
-                        INSERT INTO suppression_pairs (id_a, id_b, decision, created_at)
-                        VALUES (:a, :b, 'confirmed_duplicate', NOW())
-                        ON CONFLICT (id_a, id_b) DO NOTHING
-                    """
-                        ),
-                        {"a": id_a, "b": id_b},
-                    )
-
-                    # 4. Archive the loser
-                    archive_id = (
-                        str(row.image_id_b)
-                        if str(row.image_id_b) != primary_id
-                        else str(row.image_id_a)
-                    )
-                    archive_image(
-                        image_id=archive_id,
-                        decision_id=decision_id,
-                        archive_reason=row.layer,
-                        primary_image_id=primary_id,
-                        session=db,
                     )
                     db.commit()
 
-            resolved += 1
+            recommended += 1
         except Exception as e:
-            logger.warning(f"Failed to resolve candidate {row.id}: {e}")
+            logger.warning(f"Failed to recommend for candidate {row.id}: {e}")
             skipped += 1
 
         if (i + 1) % batch_size == 0 or i == total - 1:
@@ -1829,12 +1787,13 @@ def auto_resolve_duplicates_job(ctx: Any) -> Dict[str, Any]:
                     "current": i + 1,
                     "total": total,
                     "percent": pct,
-                    "message": f"{'[dry run] ' if dry_run else ''}Resolved {resolved}/{total}",
+                    "message": f"{'[dry run] ' if dry_run else ''}"
+                    f"Recommended {recommended}/{total}",
                 },
             )
 
     return {
-        "resolved": resolved,
+        "recommended": recommended,
         "skipped": skipped,
         "total_eligible": total,
         "dry_run": dry_run,
