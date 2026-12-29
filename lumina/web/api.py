@@ -51,6 +51,11 @@ async def startup_event():
     init_db()
     logger.info("Database initialized")
 
+    # Jobs left running by the previous process are dead: mark them failed
+    from ..jobs import background_jobs
+
+    background_jobs.recover_orphaned_jobs()
+
 
 # Health check endpoint
 @app.get("/health")
